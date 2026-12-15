@@ -97,7 +97,7 @@ export class ImAamFunctionLibrary {
     await this.page.waitForLoadState('load');
   }
 
-  async logOut() {
+  async logOut(isMobile: boolean) {
     // await this.page.locator("img[alt='Profile Image']").click();
     // await this.page.waitForLoadState('load');
     // await this.page.locator("a:has-text('Logout')").click();
@@ -110,12 +110,23 @@ export class ImAamFunctionLibrary {
         await this.page.waitForLoadState('load');
       }
     } catch (error) { }
-    await this.page.locator("a[title='Logout']").click();
+    if (isMobile) {
+      await this.page.locator("button[class^='header_iconButton']").first().click();
+      await this.page.locator("div[class^='header_mobileNavContainer'] a[class^='mobileNav_logout']").click();
+    } else {
+      await this.page.locator("img[alt='Profile Image']").first().click();
+      await this.page.locator("a[title='Logout']").click();
+    }
     await this.page.waitForLoadState('load');
   }
 
-  async goToDepositPage() {
-    await this.page.locator("img[alt='Profile Image']").first().click();
+  async goToDepositPage(isMobile: boolean) {
+    if (isMobile) {
+      await this.page.locator("button[class^='header_iconButton']").first().click();
+      await this.page.locator("div[class^='header_mobileNavContainer'] a[href='/profile']").click();
+    } else {
+      await this.page.locator("img[alt='Profile Image']").first().click();
+    }
     await this.page.waitForLoadState('load');
     await this.page.locator("a:has-text('Deposit')").click();
     await this.page.waitForLoadState('load');
@@ -251,8 +262,10 @@ export class ImAamFunctionLibrary {
       // await cardDetailsFrame.locator("#credit-card-number").fill("4012888888881881");
       if (new Date().getDate() % 2 === 0) {
         await cardDetailsFrame.locator("#credit-card-number").fill("6304000000000000");
-      } else
-        await cardDetailsFrame.locator("#credit-card-number").fill("4012888888881881");
+      } else {
+        // await cardDetailsFrame.locator("#credit-card-number").fill("4012888888881881");
+        await cardDetailsFrame.locator("#credit-card-number").fill("4217651111111119");
+      }
 
       await cardDetailsFrame.locator("#expiry-date").fill("12/28");
       await cardDetailsFrame.locator("#credit-card-security").fill("123");

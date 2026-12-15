@@ -1,4 +1,4 @@
-import { test, expect, Browser, BrowserContext, Page, type TestInfo } from '@playwright/test';
+import { test, expect, Browser, BrowserContext, Page } from '@playwright/test';
 import { appendFile, mkdir, readFile } from 'fs/promises';
 import { resolve } from 'path';
 // import { test, expect, Browser, BrowserContext, Page } from '@playwright/test';
@@ -39,11 +39,12 @@ let savedUsers: UserDetails[] = [];
 //   this.page = page;
 // }
 
-test.beforeAll('Launch browser', async () => {
+test.beforeAll('Launch browser', async ({ }, testInfo) => {
   test.setTimeout(180000);
   console.log('Setup: Preparing environment...');
 
-  browserSession = await createBrowserSession();
+  // browserSession = await createBrowserSession();
+  browserSession = await createBrowserSession(testInfo.project.use);
   browser = browserSession.browser;
   context = browserSession.context;
   page = browserSession.page;
@@ -77,7 +78,6 @@ test.beforeAll('Launch browser', async () => {
   savedUsers = Array.isArray(last?.users)
     ? last.users
     : [{ userID: last.userID, emailAddress: last.emailAddress, password: last.password }];
-
 
 });
 
@@ -123,15 +123,24 @@ test('Verify that making first deposit of $10 by Paypal, increasing balance $60 
   }
 
   await iafl.logIn(emailAddress, password);
+  await page.waitForLoadState('load');
+  await cfl.waitForSeconds(3);
 
-  const trialBanner = page.locator("div[class^='TrialBanner_bannerContainer']");
-  const closeTrialBannerButton = page.locator("button[class^='TrialBanner_closeButton']").first();
-  try{
+  let trialBanner, closeTrialBannerButton;
+  if (testInfo.project.use.isMobile) {
+    trialBanner = page.locator(".mobileTables div[class^='TrialBanner_bannerContainer']");
+    // closeTrialBannerButton = trialBanner.locator(" button[class^='TrialBanner_closeButton']");    
+  } else {
+    trialBanner = page.locator(".singleTable div[class^='TrialBanner_bannerContainer']");
+    // closeTrialBannerButton = trialBanner.locator(" button[class^='TrialBanner_closeButton']");
+  }
+  closeTrialBannerButton = trialBanner.locator("button[class^='TrialBanner_closeButton']").first();
+  try {
     await expect(trialBanner.first()).toBeVisible({ timeout: 10000 });
-  }catch{}
-  try{
+  } catch { }
+  try {
     await closeTrialBannerButton.click();
-  }catch{
+  } catch {
     await closeTrialBannerButton.click();
   }
   await expect(trialBanner).toBeHidden();
@@ -192,9 +201,7 @@ test('Verify that making first deposit of $10 by Paypal, increasing balance $60 
   } else {
     console.log("'Add first Balance by Paypal' Test passed without errors.");
   }
-
   // await expect(msgText.trim()).toBe('Account created successfully. Please check your email for login details.');
-
 });
 
 
@@ -206,7 +213,7 @@ test('Verify that making second deposit of $10 by Paypal, increasing balance by 
   // await page.locator("a:has-text('Deposit')").click();
   // await page.waitForLoadState('load');
 
-  iafl.goToDepositPage();
+  await iafl.goToDepositPage(testInfo.project.use.isMobile ?? false);
 
   await iafl.makeDeposit("10", "Paypal");
 
@@ -253,7 +260,7 @@ test('Verify that making second deposit of $10 by Paypal, increasing balance by 
 
   expect.soft(rawBalance.trim()).toBe('120.00');
 
-  await iafl.logOut();
+  await iafl.logOut(testInfo.project.use.isMobile ?? false);
 
   // balanceAmount = rawBalance.includes('$') ? rawBalance.split('$')[1].trim() : rawBalance.trim();
   // console.log('Balance amount after deposit: ', balanceAmount.trim());
@@ -288,7 +295,24 @@ test('Verify that making first deposit of $10 by Card, increasing balance $60 in
 
   await iafl.logIn(emailAddress, password);
 
-  await page.locator("button[class^='TrialBanner_closeButton']").first().click();
+  let trialBanner, closeTrialBannerButton;
+  if (testInfo.project.use.isMobile) {
+    trialBanner = page.locator(".mobileTables div[class^='TrialBanner_bannerContainer']");
+    // closeTrialBannerButton = trialBanner.locator(" button[class^='TrialBanner_closeButton']");    
+  } else {
+    trialBanner = page.locator(".singleTable div[class^='TrialBanner_bannerContainer']");
+    // closeTrialBannerButton = trialBanner.locator(" button[class^='TrialBanner_closeButton']");
+  }
+  closeTrialBannerButton = trialBanner.locator("button[class^='TrialBanner_closeButton']").first();
+  try {
+    await expect(trialBanner.first()).toBeVisible({ timeout: 10000 });
+  } catch { }
+  try {
+    await closeTrialBannerButton.click();
+  } catch {
+    await closeTrialBannerButton.click();
+  }
+  await expect(trialBanner).toBeHidden();
 
   const claimNowLink = page.locator("a:has-text('Claim Now')");
   await claimNowLink.waitFor({ state: 'visible', timeout: 20000 });
@@ -321,7 +345,7 @@ test('Verify that making first deposit of $10 by Card, increasing balance $60 in
 test('Verify that making second deposit of $10 by Card, increasing balance by $10', async ({ }, testInfo) => {
   test.setTimeout(180000);
 
-  iafl.goToDepositPage();
+  await iafl.goToDepositPage(testInfo.project.use.isMobile ?? false);
 
   await iafl.makeDeposit("10", "Card");
 
@@ -332,7 +356,7 @@ test('Verify that making second deposit of $10 by Card, increasing balance by $1
 
   expect.soft(rawBalance.trim()).toBe('120.00');
 
-  await iafl.logOut();
+  await iafl.logOut(testInfo.project.use.isMobile ?? false);
 
   if (testInfo.errors.length > 0) {
     console.error("'Add second Balance by Card' Test failed with errors:", testInfo.errors);

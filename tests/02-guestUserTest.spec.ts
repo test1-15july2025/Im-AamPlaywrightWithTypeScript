@@ -16,10 +16,11 @@ let browserSession: BrowserSession;
 let iafl: ImAamFunctionLibrary;
 let cfl: CommonFunctionLibrary;
 
-test.beforeAll('Launch browser', async () => {
+test.beforeAll('Launch browser', async ({ }, testInfo) => {
+  test.setTimeout(180000);
   console.log('Setup: Preparing environment...');
 
-  browserSession = await createBrowserSession();
+  browserSession = await createBrowserSession(testInfo.project.use);
   browser = browserSession.browser;
   context = browserSession.context;
   page = browserSession.page;
@@ -31,7 +32,7 @@ test.beforeAll('Launch browser', async () => {
   }
   console.log('URL from Excel:', iafl.envUrl);
   await iafl.navigateToBaseUrl();
-  await page.waitForLoadState('load', { timeout: 60000 });
+  await page.waitForLoadState('load', { timeout: 120000 });
 
   // const acceptCookiesButton = page.getByRole('button', { name: /accept all cookies/i });
   // try {
@@ -59,16 +60,16 @@ test('Verify that correct free trial pop-up is there for the guest user', async 
 
   // await page.click("p:has-text('Continue As Guest')");
   await page.click("a:has-text('Continue as Guest →')");
-  await page.waitForLoadState('load', { timeout: 60000 });
+  await page.waitForLoadState('load', { timeout: 120000 });
 
   // Check for the presence of the free trial pop-up.
   await expect(page.locator("div[class*='FreeTrialPopUP_trialModal']")).toBeVisible({ timeout: 20000 });
 
   await expect.soft(page.locator("button[class^='FreeTrialPopUP_customCloseBtn']")).toBeVisible();
-  await expect.soft(page.locator("img[src='/trial-icon.webp']")).toBeVisible();
+  await expect.soft(page.locator("img[src*='trial-icon.webp']")).toBeVisible();
   await expect.soft(page.locator("h2:has-text('Start Your Free 7-Day Trial Today!')")).toBeVisible();
   await expect.soft(page.locator("p[class^='FreeTrialPopUP_trialText']")).toContainText('Get instant access to exclusive AI-powered stock recommendations and discover the best stocks to buy now.');
-  await expect.soft(page.locator("p>span").first()).toContainText('just sign up and start exploring!');
+  await expect.soft(page.locator("p[class^='FreeTrialPopUP_trialText']>span")).toContainText('just sign up and start exploring!');
   await expect.soft(page.locator("ul[class^='FreeTrialPopUP_trialList']>li").nth(0)).toHaveText('✔ 7 days of free stock picks');
   await expect.soft(page.locator("ul[class^='FreeTrialPopUP_trialList']>li").nth(1)).toHaveText('✔ Real-time stock analysis');
   await expect.soft(page.locator("ul[class^='FreeTrialPopUP_trialList']>li").nth(2)).toHaveText('✔ AI-powered insights');
@@ -95,15 +96,35 @@ test('Verify that correct free trial pop-up is there for the guest user', async 
 test("Verify that no table cell contains 'N/A' in position trader table", async ({ }, testInfo) => {
   await cfl.waitForSeconds(5);
   // if(await page.locator("div[class^='porfolioTable_tableContainer'] td").count() === 0){
-  if(await page.locator("div[class='singleTable'] td").count() === 0){
-    console.warn('No table cells found in Position Trader table. Skipping N/A check.');
-    return;
-  }else{
-    await page.locator("div[class='singleTable'] td").first().scrollIntoViewIfNeeded();
-    const cells = page.locator("div[class='singleTable'] td");
-    const count = await cells.count();    
-    for (let i = 0; i < count; i++) {
-      await expect(cells.nth(i)).not.toContainText('N/A', { timeout: 5000 });
+
+  if (testInfo.project.use.isMobile) {
+    // await page.locator("a[class^='TraderSwitcher_tab']:has-text('Swing')").click();
+    if (await page.locator("div[class='mobileTables'] div[class^='mobileCards'] span").count() === 0) {
+      console.warn('No table cells found in Position Trader table. Skipping N/A check.');
+      return;
+    } else {
+      await page.locator("div[class='mobileTables'] div[class^='mobileCards'] span").first().scrollIntoViewIfNeeded();
+      const cells = page.locator("div[class='mobileTables'] div[class^='mobileCards'] span");
+      const count = await cells.count();
+
+      if (await page.locator("div[class='mobileTables'] div[class^='mobileCards'] span").count() > 0) {
+        for (let i = 0; i < count; i++) {
+          await expect(cells.nth(i)).not.toContainText('N/A', { timeout: 5000 });
+        }
+      }
+    }
+  } else {
+    // await page.locator("div[class^='nav_subList']>a:has-text('Swing Trade Picks')").click();
+    if (await page.locator("div[class='singleTable'] td").count() === 0) {
+      console.warn('No table cells found in Position Trader table. Skipping N/A check.');
+      return;
+    } else {
+      await page.locator("div[class='singleTable'] td").first().scrollIntoViewIfNeeded();
+      const cells = page.locator("div[class='singleTable'] td");
+      const count = await cells.count();
+      for (let i = 0; i < count; i++) {
+        await expect(cells.nth(i)).not.toContainText('N/A', { timeout: 5000 });
+      }
     }
   }
 
@@ -114,33 +135,58 @@ test("Verify that no table cell contains 'N/A' in position trader table", async 
   }
 });
 
-test("Verify that no table cell contains 'N/A' in swing trader table", async ({ }, testInfo) => {
+test("Verify that no table cell contains 'N/A' in Swing trader table", async ({ }, testInfo) => {
   // await page.click("a:has-text('Swing Trader')");
 
   // if (!(await page.locator("a:has-text('Swing Trade Picks')").isVisible())) {
   //   await page.locator("button[aria-label='Expand sidebar']").click();
   // }
 
-  page.locator("div[class^='nav_subList']").locator("a:has-text('Swing Trade Picks')").click;
+  // page.locator("div[class^='nav_subList']").locator("a:has-text('Swing Trade Picks')").click;
 
-  // await page.locator("a:has-text('Swing Trade Picks')");
+  if (testInfo.project.use.isMobile) {
+    await page.locator("a[class^='TraderSwitcher_tab']:has-text('Swing')").click();
+  } else {
+    await page.locator("div[class^='nav_subList']>a:has-text('Swing Trade Picks')").click();
+  }
+
+  // await page.locator("div[class^='nav_subList']>a:has-text('Swing Trade Picks')").click();
   // await page.click("a:has-text('Swing Trade Picks')");
   await page.waitForLoadState('load', { timeout: 60000 });
   await cfl.waitForSeconds(5);
-  
-  if(await page.locator("div[class='singleTable'] td").count() === 0){
-    console.warn('No table cells found in Swing Trader table. Skipping N/A check.');
-    return;
-  }else{
-    await page.locator("div[class='singleTable'] td").first().scrollIntoViewIfNeeded();
-    const cells = page.locator("div[class='singleTable'] td");
-    const count = await cells.count();
 
-    if(await page.locator("div[class='singleTable'] td").count() > 0){
-      for (let i = 0; i < count; i++) {
-        await expect(cells.nth(i)).not.toContainText('N/A', { timeout: 5000 });
+  if (testInfo.project.use.isMobile) {
+    // await page.locator("a[class^='TraderSwitcher_tab']:has-text('Swing')").click();
+    if (await page.locator("div[class='mobileTables'] div[class^='mobileCards'] span").count() === 0) {
+      console.warn('No table cells found in Swing Trader table. Skipping N/A check.');
+      return;
+    } else {
+      await page.locator("div[class='mobileTables'] div[class^='mobileCards'] span").first().scrollIntoViewIfNeeded();
+      const cells = page.locator("div[class='mobileTables'] div[class^='mobileCards'] span");
+      const count = await cells.count();
+
+      if (await page.locator("div[class='mobileTables'] div[class^='mobileCards'] span").count() > 0) {
+        for (let i = 0; i < count; i++) {
+          await expect(cells.nth(i)).not.toContainText('N/A', { timeout: 5000 });
+        }
       }
-    }  
+    }
+  } else {
+    // await page.locator("div[class^='nav_subList']>a:has-text('Swing Trade Picks')").click();
+    if (await page.locator("div[class='singleTable'] td").count() === 0) {
+      console.warn('No table cells found in Swing Trader table. Skipping N/A check.');
+      return;
+    } else {
+      await page.locator("div[class='singleTable'] td").first().scrollIntoViewIfNeeded();
+      const cells = page.locator("div[class='singleTable'] td");
+      const count = await cells.count();
+
+      if (await page.locator("div[class='singleTable'] td").count() > 0) {
+        for (let i = 0; i < count; i++) {
+          await expect(cells.nth(i)).not.toContainText('N/A', { timeout: 5000 });
+        }
+      }
+    }
   }
 
   if (testInfo.errors.length > 0) {
@@ -152,21 +198,67 @@ test("Verify that no table cell contains 'N/A' in swing trader table", async ({ 
 
 test("Verify that no table cell contains 'N/A' in daily trader table", async ({ }, testInfo) => {
   // await page.click("a:has-text('Daily Trader')");
-  await page.click("a:has-text('Daily Trade Picks')");
+  // await page.click("a:has-text('Daily Trade Picks')");
+
+  if (testInfo.project.use.isMobile) {
+    await page.locator("a[class^='TraderSwitcher_tab']:has-text('Daily')").click();
+  } else {
+    await page.locator("div[class^='nav_subList']>a:has-text('Daily Trade Picks')").click();
+  }
   await page.waitForLoadState('load', { timeout: 60000 });
   await cfl.waitForSeconds(5);
-  if(await page.locator("div[class='singleTable'] td").count() > 0){
-    await page.locator("div[class='singleTable'] td").first().scrollIntoViewIfNeeded();
-    const cells = page.locator("div[class='singleTable'] td");
-    const count = await cells.count();
-    
-    for (let i = 0; i < count; i++) {
-      await expect(cells.nth(i)).not.toContainText('N/A', { timeout: 5000 });
+
+
+
+  // Check for the presence of the free trial pop-up.
+  await expect(page.locator("div[class^='StrategyRiskPopup_dialog']")).toBeVisible({ timeout: 20000 });
+
+  let strategyRiskPopUp = page.locator("div[class^='StrategyRiskPopup_dialog']");
+
+  await expect.soft(strategyRiskPopUp.locator("button[class^='StrategyRiskPopup_close']>svg")).toBeVisible();
+  await expect.soft(strategyRiskPopUp.locator("h2:has-text('Historical Performance Overview & Risk Assessment')")).toBeVisible();
+  await expect.soft(strategyRiskPopUp.locator("div[class^='StrategyRiskPopup_notice']")).toBeVisible();
+  await expect.soft(strategyRiskPopUp.locator("xpath=./div[1]//strong")).toContainText('Important notice');
+  await expect.soft(strategyRiskPopUp.locator("xpath=.//div[1]//p")).toContainText('Daily Trading strategies are highly experimental and lack established scientific financial research. Proceed with caution.');
+  await expect.soft(strategyRiskPopUp.locator("xpath=.//a")).toContainText('See Long-Term Picks');
+  await expect.soft(strategyRiskPopUp.locator("xpath=./div/button")).toContainText('Stay on Daily Picks');
+
+  await cfl.waitForSeconds(3);
+  await strategyRiskPopUp.press('Escape');
+  await cfl.waitForSeconds(3);
+
+  await expect(strategyRiskPopUp).toBeHidden();
+
+  if (testInfo.project.use.isMobile) {
+    if (await page.locator("div[class='mobileTables'] div[class^='mobileCards'] span").count() === 0) {
+      console.warn('No table cells found in Daily Trader table. Skipping N/A check.');
+      return;
+    } else {
+      await page.locator("div[class='mobileTables'] div[class^='mobileCards'] span").first().scrollIntoViewIfNeeded();
+      const cells = page.locator("div[class='mobileTables'] div[class^='mobileCards'] span");
+      const count = await cells.count();
+
+      if (await page.locator("div[class='mobileTables'] div[class^='mobileCards'] span").count() > 0) {
+        for (let i = 0; i < count; i++) {
+          await expect(cells.nth(i)).not.toContainText('N/A', { timeout: 5000 });
+        }
+      }
     }
-  }else{
-    console.warn('No table cells found in Daily Trader table. Skipping N/A check.');
-    return;
+  } else {
+    // await page.locator("div[class^='nav_subList']>a:has-text('Swing Trade Picks')").click();
+    if (await page.locator("div[class='singleTable'] td").count() === 0) {
+      console.warn('No table cells found in Daily Trader table. Skipping N/A check.');
+      return;
+    } else {
+      await page.locator("div[class='singleTable'] td").first().scrollIntoViewIfNeeded();
+      const cells = page.locator("div[class='singleTable'] td");
+      const count = await cells.count();
+      for (let i = 0; i < count; i++) {
+        await expect(cells.nth(i)).not.toContainText('N/A', { timeout: 5000 });
+      }
+    }
   }
+
 
 
   if (testInfo.errors.length > 0) {

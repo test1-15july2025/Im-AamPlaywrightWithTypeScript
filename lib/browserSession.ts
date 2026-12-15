@@ -1,10 +1,18 @@
-import { Browser, BrowserContext, chromium, firefox, Page, webkit } from '@playwright/test';
+import { Browser, BrowserContext, chromium, firefox, Page, type BrowserContextOptions, webkit } from '@playwright/test';
+
+export type BrowserSessionOptions = Pick<
+  BrowserContextOptions,
+  'viewport' | 'deviceScaleFactor' | 'isMobile' | 'hasTouch' | 'userAgent'
+> & {
+  headless?: boolean;
+};
 
 export interface BrowserSession {
   browser: Browser;
   context: BrowserContext;
   page: Page;
   additionalContexts: BrowserContext[];
+  contextOptions: BrowserContextOptions;
 }
 
 const appHttpCredentials = {
@@ -12,29 +20,38 @@ const appHttpCredentials = {
   password: 'nownew',
 };
 
-export async function createBrowserSession(): Promise<BrowserSession> {
-  const browserType = process.env.BROWSER_TYPE === 'firefox'
-    ? firefox
-    : process.env.BROWSER_TYPE === 'webkit'
-      ? webkit
-      : chromium;
+export async function createBrowserSession(options: BrowserSessionOptions = {}): Promise<BrowserSession> {
+  const browserType = options.isMobile
+    ? chromium
+    : process.env.BROWSER_TYPE === 'firefox'
+      ? firefox
+      : process.env.BROWSER_TYPE === 'webkit'
+        ? webkit
+        : chromium;
+  const isMobile = options.isMobile ?? false;
+  const contextOptions: BrowserContextOptions = {
+    viewport: isMobile ? options.viewport : null,
+    deviceScaleFactor: isMobile ? options.deviceScaleFactor : undefined,
+    isMobile,
+    hasTouch: isMobile ? options.hasTouch : false,
+    userAgent: isMobile ? options.userAgent : undefined,
+    httpCredentials: appHttpCredentials,
+  };
   const browser = await browserType.launch({
-    headless: false,
-    args: ['--start-maximized', '--disable-blink-features=AutomationControlled'],
+    headless: options.headless ?? false,
+    args: [
+      ...(!isMobile ? ['--start-maximized'] : []),
+      '--disable-blink-features=AutomationControlled',
+    ],
     ignoreDefaultArgs: ['--enable-automation'],
     timeout: 120000,
   });
 
   try {
-    const context = await browser.newContext({
-      viewport: null,
-      deviceScaleFactor: undefined,
-      isMobile: false,
-      httpCredentials: appHttpCredentials,
-    });
+    const context = await browser.newContext(contextOptions);
     const page = await context.newPage();
 
-    return { browser, context, page, additionalContexts: [] };
+    return { browser, context, page, additionalContexts: [], contextOptions };
   } catch (error) {
     await browser.close();
     throw error;
@@ -42,12 +59,7 @@ export async function createBrowserSession(): Promise<BrowserSession> {
 }
 
 export async function createAuthenticatedContext(session: BrowserSession): Promise<BrowserContext> {
-  const context = await session.browser.newContext({
-    viewport: null,
-    deviceScaleFactor: undefined,
-    isMobile: false,
-    httpCredentials: appHttpCredentials,
-  });
+  const context = await session.browser.newContext(session.contextOptions);
   session.additionalContexts.push(context);
   return context;
 }

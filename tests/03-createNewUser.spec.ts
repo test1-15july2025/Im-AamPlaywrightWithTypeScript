@@ -1,4 +1,4 @@
-import { test, expect, Browser, BrowserContext, Page, request, type APIRequestContext, type TestInfo } from '@playwright/test';
+import { test, expect, Browser, BrowserContext, Page, type TestInfo } from '@playwright/test';
 import { appendFile, mkdir, writeFile } from 'fs/promises';
 import { resolve } from 'path';
 // import { test, expect, Browser, BrowserContext, Page } from '@playwright/test';
@@ -14,7 +14,6 @@ let browser: Browser;
 let context: BrowserContext;
 let browserSession: BrowserSession;
 let emailContext: BrowserContext;
-let catchmailRequest: APIRequestContext | undefined;
 let page: Page;
 let newPageInNewTab: Page;
 let iafl: ImAamFunctionLibrary;
@@ -134,12 +133,11 @@ async function registerUser(): Promise<UserDetails> {
   };
 }
 
-test.beforeAll('Launch browser', async () => {
+test.beforeAll('Launch browser', async ({ }, testInfo) => {
   test.setTimeout(180000);
   console.log('Setup: Preparing environment...');
 
-  browserSession = await createBrowserSession();
-  catchmailRequest = await request.newContext();
+  browserSession = await createBrowserSession(testInfo.project.use);
   browser = browserSession.browser;
   context = browserSession.context;
   page = browserSession.page;
@@ -185,13 +183,7 @@ test.afterEach(async ({ }, testInfo) => {
 
 test.afterAll(async () => {
   console.log('Teardown: Cleaning up environment...');
-  try {
-    if (catchmailRequest) {
-      await catchmailRequest.dispose();
-    }
-  } finally {
-    await closeBrowserSession(browserSession);
-  }
+  await closeBrowserSession(browserSession);
 });
 
 test('has title', async () => {
@@ -240,94 +232,6 @@ test('Verify add user functionality is working fine', async ({ }, testInfo) => {
 
 });
 
-type CatchmailMessage = {
-  id: string;
-  subject: string;
-};
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
-}
-
-async function getCatchmailActivationLink(emailAddress: string, emailPage: Page): Promise<string> {
-  const apiRequest = catchmailRequest;
-  if (!apiRequest) {
-    throw new Error('Catchmail API client was not initialized.');
-  }
-
-  const apiBaseUrl = 'https://api.catchmail.io/api/v1';
-  const deadline = Date.now() + 120000;
-  let activationMessage: CatchmailMessage | undefined;
-
-  while (Date.now() < deadline) {
-    const response = await apiRequest.get(`${apiBaseUrl}/mailbox`, {
-      params: { address: emailAddress },
-    });
-    if (!response.ok()) {
-      throw new Error(`Catchmail mailbox request failed with status ${response.status()}.`);
-    }
-
-    const payload: unknown = await response.json();
-    if (!isRecord(payload) || !Array.isArray(payload.messages)) {
-      throw new Error('Catchmail returned an invalid mailbox response.');
-    }
-
-    const messages: CatchmailMessage[] = payload.messages.map((message: unknown) => {
-      if (!isRecord(message) || typeof message.id !== 'string' || typeof message.subject !== 'string') {
-        throw new Error('Catchmail returned a message with an invalid shape.');
-      }
-      return { id: message.id, subject: message.subject };
-    });
-
-    activationMessage = messages.find(message => /im-aam|activate|verif/i.test(message.subject));
-    if (activationMessage) {
-      break;
-    }
-
-    await new Promise(resolve => setTimeout(resolve, 1100));
-  }
-
-  if (!activationMessage) {
-    throw new Error(`No activation email arrived in Catchmail for ${emailAddress} within 120 seconds.`);
-  }
-
-  await new Promise(resolve => setTimeout(resolve, 1100));
-  const messageResponse = await apiRequest.get(
-    `${apiBaseUrl}/message/${encodeURIComponent(activationMessage.id)}`,
-    { params: { mailbox: emailAddress } },
-  );
-  if (!messageResponse.ok()) {
-    throw new Error(`Catchmail message request failed with status ${messageResponse.status()}.`);
-  }
-
-  const messagePayload: unknown = await messageResponse.json();
-  if (!isRecord(messagePayload) || !isRecord(messagePayload.body) || typeof messagePayload.body.html !== 'string') {
-    throw new Error('Catchmail returned an activation email without HTML content.');
-  }
-
-  await emailPage.setContent(messagePayload.body.html, { waitUntil: 'domcontentloaded' });
-  const activationLink = emailPage.locator('a').filter({ hasText: /activate account/i }).first();
-  const href = await activationLink.getAttribute('href');
-  if (!href) {
-    throw new Error('The Catchmail activation email does not contain an Activate Account link.');
-  }
-
-  let activationUrl: URL;
-  try {
-    activationUrl = new URL(href);
-  } catch {
-    throw new Error('The Catchmail activation link is not an absolute URL.');
-  }
-  if (activationUrl.protocol !== 'http:' && activationUrl.protocol !== 'https:') {
-    throw new Error('The Catchmail activation link does not use HTTP or HTTPS.');
-  }
-  if (activationUrl.host !== new URL(iafl.envUrl).host) {
-    throw new Error('The Catchmail activation link does not match the configured application host.');
-  }
-
-  return activationUrl.toString();
-}
-
 async function activateUser(user: UserDetails, testInfo: TestInfo): Promise<Page> {
   userID = user.userID;
   emailAddress = user.emailAddress;
@@ -363,24 +267,70 @@ async function activateUser(user: UserDetails, testInfo: TestInfo): Promise<Page
         { timeout: 15000 }
       );
     } catch (error) {
-      try{
+      try {
         const disableButton = emailPage.getByRole("button", { name: /disable/i });
         if (await disableButton.count() > 0) {
           await disableButton.click();
         }
-      }catch(error){}
+      } catch (error) { }
     }
   }
   cfl2 = new CommonFunctionLibrary(emailPage);
   await cfl2.waitForSeconds(3);
 
-  const activationUrl = await getCatchmailActivationLink(emailAddress, emailPage);
+  await emailPage.goto('https://catchmail.io/', { waitUntil: 'domcontentloaded', timeout: 30000 });
+  await cfl2.waitForSeconds(5);
+  const mailboxInput = emailPage.locator('#mailbox-name');
+  await mailboxInput.waitFor({ state: 'visible', timeout: 30000 });
+  await mailboxInput.fill(emailAddress);
+  await emailPage.getByRole('button', { name: 'Open My Mailbox' }).click();
+  await emailPage.getByRole('heading', { name: emailAddress, exact: true }).waitFor({
+    state: 'visible',
+    timeout: 30000,
+  });
+
+  const inbox = emailPage.getByRole('region', { name: 'Inbox' });
+  await emailPage.getByRole('checkbox', { name: /Auto-refresh/ }).check();
+  const activationMessage = inbox.locator('button').filter({ hasText: /im-aam|activate|verif/i }).first();
+  await activationMessage.waitFor({ state: 'visible', timeout: 120000 });
+  await activationMessage.click();
+
+  const activationLink = emailPage
+    .frameLocator('iframe[title="Message content"]')
+    .getByRole('link', { name: /activate account/i })
+    .first();
+  await activationLink.waitFor({ state: 'visible', timeout: 30000 });
+  const activationHref = await activationLink.getAttribute('href');
+  if (!activationHref) {
+    throw new Error('The Catchmail activation email does not contain an Activate Account link.');
+  }
+
+  let activationUrl: URL;
+  try {
+    activationUrl = new URL(activationHref, iafl.envUrl);
+  } catch {
+    throw new Error('The Catchmail activation link is not a valid URL.');
+  }
+  if (activationUrl.protocol !== 'http:' && activationUrl.protocol !== 'https:') {
+    throw new Error('The Catchmail activation link does not use HTTP or HTTPS.');
+  }
+  if (activationUrl.host !== new URL(iafl.envUrl).host) {
+    throw new Error('The Catchmail activation link does not match the configured application host.');
+  }
+
+  await emailPage.goto(activationUrl.toString(), {
+    waitUntil: 'domcontentloaded',
+    timeout: 100000,
+  });
   newPageInNewTab = emailPage;
-  await newPageInNewTab.goto(activationUrl, { waitUntil: 'domcontentloaded' });
 
   iafl2 = new ImAamFunctionLibrary(newPageInNewTab);
 
-  let msgTextAfterAccountActivation: string = await newPageInNewTab.locator("div[class^='auth_formContainer']").innerText();
+  const activationStatus = newPageInNewTab.locator("div[class^='auth_formContainer']");
+  try{
+    await activationStatus.waitFor({ state: 'visible', timeout: 30000 });
+  }catch (error) {}
+  let msgTextAfterAccountActivation: string = await activationStatus.innerText();
   console.log('Message text after clicking on account activation link:', msgTextAfterAccountActivation);
 
   if (msgTextAfterAccountActivation === 'Verifying your email...') {
@@ -389,12 +339,12 @@ async function activateUser(user: UserDetails, testInfo: TestInfo): Promise<Page
 
   expect.soft(msgTextAfterAccountActivation.trim()).toBe('Verifying your email...');
 
+  try {
+    await newPageInNewTab.waitForTimeout(10000); // Wait for 10 seconds
+  } catch (error) { }
+  await newPageInNewTab.waitForLoadState('load');
 
   if (counter === 0) {
-    try {
-      await newPageInNewTab.waitForTimeout(10000); // Wait for 10 seconds
-    } catch (error) { }
-    await newPageInNewTab.waitForLoadState('load');
 
     try {
       const acceptButton = newPageInNewTab.locator("button:has-text('Accept')");
@@ -415,7 +365,6 @@ async function activateUser(user: UserDetails, testInfo: TestInfo): Promise<Page
     } catch (error) {
       expect.soft(msgTextAfterAccountActivation.trim()).toBe('Email verified successfully! Login');
     }
-
 
     newPageInNewTab.locator("a:has-text('Login')").first().click();
     await newPageInNewTab.waitForLoadState('load');
@@ -475,7 +424,13 @@ test('Trial pop-up & balance verifications', async ({ }, testInfo) => {
 
   // expect.soft(page.locator("div[class^='trialpopup_trialPopupContainer']")).toBeVisible();
   // await expect(newPageInNewTab.locator("div[class^='TrialBanner_bannerContainer']").nth(0)).toBeVisible({ timeout: 10000 });
-  await expect(newPageInNewTab.locator(".singleTable div[class^='TrialBanner_bannerContainer']")).toBeVisible({ timeout: 10000 });
+
+  if (testInfo.project.use.isMobile) {
+    await expect(newPageInNewTab.locator(".mobileTables div[class^='TrialBanner_bannerContainer']")).toBeVisible({ timeout: 10000 });
+  } else {
+    await expect(newPageInNewTab.locator(".singleTable div[class^='TrialBanner_bannerContainer']")).toBeVisible({ timeout: 10000 });
+  }
+
   cfl2 = new CommonFunctionLibrary(newPageInNewTab);
   cfl2.waitForSeconds(7);
 
@@ -492,14 +447,29 @@ test('Trial pop-up & balance verifications', async ({ }, testInfo) => {
   //   expect.soft(false).toBeTruthy();
   // }
 
-  await expect.soft(newPageInNewTab.locator("button[class^='TrialBanner_closeButton']").nth(0)).toBeVisible();
-  expect.soft(await newPageInNewTab.locator("div[class^='TrialBanner_infoIcon']").count()).toBeGreaterThan(0);
-  expect.soft(await newPageInNewTab.locator("h3:has-text('How Your Free Trial Works')").count()).toBeGreaterThan(0);
-  // await expect.soft(newPageInNewTab.locator("text=Your free trial ends in 6 days").first().isVisible());
-  expect.soft(await newPageInNewTab.locator("span:has-text('Top Up Now & Continue')").count()).toBeGreaterThan(0);
-  expect.soft(await newPageInNewTab.locator("a:has-text('Start Your Free Trial Now')").count()).toBeGreaterThan(0);
+  if (testInfo.project.use.isMobile) {
+    await expect.soft(newPageInNewTab.locator(".mobileTables button[class^='TrialBanner_closeButton']")).toBeVisible();
+    await expect.soft(newPageInNewTab.locator(".mobileTables div[class^='TrialBanner_infoIcon']")).toBeVisible();
+    await expect.soft(newPageInNewTab.locator(".mobileTables h3:has-text('How Your Free Trial Works')")).toBeVisible();
+    await expect.soft(newPageInNewTab.locator(".mobileTables span:has-text('Top Up Now & Continue')")).toBeVisible();
+    await expect.soft(newPageInNewTab.locator(".mobileTables a:has-text('Start Your Free Trial Now')")).toBeVisible();
+    await newPageInNewTab.locator(".mobileTables button[class^='TrialBanner_closeButton']").click();
+  } else {
+    await expect.soft(newPageInNewTab.locator(".singleTable button[class^='TrialBanner_closeButton']")).toBeVisible();
+    await expect.soft(newPageInNewTab.locator(".singleTable div[class^='TrialBanner_infoIcon']")).toBeVisible();
+    await expect.soft(newPageInNewTab.locator(".singleTable h3:has-text('How Your Free Trial Works')")).toBeVisible();
+    await expect.soft(newPageInNewTab.locator(".singleTable span:has-text('Top Up Now & Continue')")).toBeVisible();
+    await expect.soft(newPageInNewTab.locator(".singleTable a:has-text('Start Your Free Trial Now')")).toBeVisible();
+    await newPageInNewTab.locator(".singleTable button[class^='TrialBanner_closeButton']").click();
+  }
 
-  await newPageInNewTab.locator("button[class^='TrialBanner_closeButton']").first().click();
+  // expect.soft(await newPageInNewTab.locator("div[class^='TrialBanner_infoIcon']").count()).toBeGreaterThan(0);
+  // expect.soft(await newPageInNewTab.locator("h3:has-text('How Your Free Trial Works')").count()).toBeGreaterThan(0);
+  // await expect.soft(newPageInNewTab.locator("text=Your free trial ends in 6 days").first().isVisible());
+  // expect.soft(await newPageInNewTab.locator("span:has-text('Top Up Now & Continue')").count()).toBeGreaterThan(0);
+  // expect.soft(await newPageInNewTab.locator("a:has-text('Start Your Free Trial Now')").count()).toBeGreaterThan(0);
+
+  // await newPageInNewTab.locator("button[class^='TrialBanner_closeButton']").first().click();
 
   balanceText = await iafl2.getAccountBalance();
   console.log('Account balance before Top-up: ', balanceText);

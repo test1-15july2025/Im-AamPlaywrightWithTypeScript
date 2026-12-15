@@ -58,11 +58,16 @@ export default defineConfig({
     //   use: { ...devices['Desktop Safari'] },
     // },
 
-    /* Test against mobile viewports. */
-    // {
-    //   name: 'Mobile Chrome',
-    //   use: { ...devices['Pixel 5'] },
-    // },
+    {
+      name: 'mobile-chromium',
+      testMatch: [
+        '**/01-homepageUI.spec.ts',
+        '**/02-guestUserTest.spec.ts',
+        '**/03-createNewUser.spec.ts',
+		'**/04-addBalanceTest.spec.ts',
+      ],
+      use: { ...devices['Pixel 5'] },
+    },
     // {
     //   name: 'Mobile Safari',
     //   use: { ...devices['iPhone 12'] },

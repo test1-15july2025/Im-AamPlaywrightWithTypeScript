@@ -21,11 +21,11 @@ let cfl: CommonFunctionLibrary;
 //   this.page = page;
 // }
 
-test.beforeAll('Launch browser', async () => {
+test.beforeAll('Launch browser', async ({}, testInfo) => {
   test.setTimeout(360000);
   console.log('Setup: Preparing environment...');
 
-  browserSession = await createBrowserSession();
+  browserSession = await createBrowserSession(testInfo.project.use);
   browser = browserSession.browser;
   context = browserSession.context;
   page = browserSession.page;
